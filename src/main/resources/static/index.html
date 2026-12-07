@@ -140,9 +140,9 @@
     <div class="bg-[#140e0a] border-t border-[#4a3525] overflow-hidden py-1 text-[11px] text-[#e6d5b8] font-serif-kr">
       <div class="ticker-track space-x-10 px-4">
         <span>☯ <strong class="text-[#facc15]">실시간 천기(天氣) 브리핑:</strong> <span id="liveSijinTickerText">현재 해시(亥時) 수(水)의 기운이 흐르고 있습니다. 깊은 지혜와 내일 설계에 길한 시각입니다.</span></span>
-        <span>🧙‍♂️ <strong class="text-[#f59e0b]">내장 AI 명리 도사 가동 중:</strong> 우측 하단 <strong>[AI 도사에게 물어보기]</strong>를 누르면 내 사주·용신·일진 기반 1:1 실시간 문답을 나누실 수 있습니다.</span>
-        <span>🛡️ <strong class="text-[#52b788]">보안 시스템 가동:</strong> PBKDF2+Salt 암호화 · SQL 인젝션 실시간 차단 · 5회 오류 SMS 발송 · 10회 오류 휴면 보호 적용 중</span>
-        <span>☯ <strong class="text-[#facc15]">실시간 천기(天氣) 브리핑:</strong> <span>오늘의 운세(12운성·십신·합충)는 100% 무료, 평생 사주팔자·10년 대운 심층 리포트는 500원 간편결제(토스·카카오·네이버페이)로 제공됩니다.</span></span>
+        <span>🏮 <strong class="text-[#fbbf24]">월등재 3D 산사(절) 연등 광장:</strong> 서울 실시간 날씨가 반영되는 가상 사찰에서 소원 등불을 띄우고 삼배·동전 연못을 체험해 보세요.</span>
+        <span>🧙‍♂️ <strong class="text-[#f59e0b]">AI 명리·꿈해몽 도사:</strong> 우측 하단 <strong>[AI 도사]</strong>를 누르면 내 사주·용신·일진 기반 1:1 문답과 꿈해몽을 무료로 나누실 수 있습니다.</span>
+        <span>📜 <strong class="text-[#fde68a]">월등재(月燈齋) 무료 체험:</strong> 오늘의 운세 · 정통 사주팔자 · 3장 타로 · 꿈해몽 · 오늘의 마음 날씨를 로그인 없이 바로 이용해 보세요.</span>
       </div>
     </div>
   </header>
@@ -1643,8 +1643,8 @@
       <div class="dancheong-bar"></div>
       <div class="bg-[#1e1510] text-white px-5 py-4 flex items-center justify-between border-b-2 border-[#b48a4e]">
         <div>
-          <h3 class="text-sm font-black font-serif-kr text-[#f9e5b4]">📜 MySQL 결제 영수증 & 사주명식 보관함</h3>
-          <p class="text-[11px] text-[#d5c19e]">Spring JDBC (JdbcTemplate) 실시간 DB 조회 내역</p>
+          <h3 class="text-sm font-black font-serif-kr text-[#f9e5b4]">📜 내 사주명식 보관함</h3>
+          <p class="text-[11px] text-[#d5c19e]">최근 조회한 사주팔자 및 기록 내역</p>
         </div>
         <button type="button" onclick="App.closeHistoryModal()" class="text-[#d5c19e] hover:text-white text-lg font-bold px-1.5">✕</button>
       </div>
@@ -1652,16 +1652,16 @@
       <div class="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
         <div>
           <h4 class="font-extrabold text-stone-900 mb-2 flex items-center justify-between">
-            <span>🧾 최근 500원 간편결제 승인 내역 (payments 테이블)</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold">MySQL 연동</span>
+            <span>🧾 최근 이용 내역</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">월등재 보관함</span>
           </h4>
           <div id="paymentHistoryListBox" class="space-y-2 text-stone-700">
-            <div class="p-3 rounded-xl bg-stone-50 text-center text-stone-500">결제 내역을 불러오는 중...</div>
+            <div class="p-3 rounded-xl bg-stone-50 text-center text-stone-500">이용 내역을 불러오는 중...</div>
           </div>
         </div>
 
         <div class="pt-3 border-t border-stone-200">
-          <h4 class="font-extrabold text-stone-900 mb-2">📜 최근 저장된 사주팔자 원장 (saju_records 테이블)</h4>
+          <h4 class="font-extrabold text-stone-900 mb-2">📜 최근 저장된 사주팔자 원장</h4>
           <div id="sajuHistoryListBox" class="space-y-2 text-stone-700">
             <div class="p-3 rounded-xl bg-stone-50 text-center text-stone-500">사주 기록을 불러오는 중...</div>
           </div>
@@ -2450,7 +2450,7 @@
     <div class="dancheong-bar"></div>
     <div class="py-6 text-center text-xs font-medium space-y-1">
       <p class="text-[#f9e5b4] font-bold">월등재(月燈齋) 欽定萬歲曆 · 한국천문연구원(KASI) 역법 및 정통 명리학 원전(자평진전·적천수) 준수</p>
-      <p class="text-[11px] opacity-80">Spring Boot 4.x + MySQL 8.x JDBC/JPA 정규화 데이터베이스 & 내장 AI 도사 연동 · © 2026 Woldeungjae (월등재)</p>
+      <p class="text-[11px] opacity-80">월등재(月燈齋) 정통 사주 · 오늘의 운세 · 타로 · 3D 산사 연등 광장 · © 2026 Woldeungjae (월등재)</p>
     </div>
   </footer>
 
@@ -2466,8 +2466,8 @@
   <script src="js/engine/saju.js?v=20261121_admin"></script>
   <script src="js/engine/fortune.js?v=20261121_admin"></script>
   <script src="js/lib/three.min.js"></script>
-  <script src="js/engine/wish_plaza.js?v=20261125_woldeungjae"></script>
-  <script src="js/app.js?v=20261125_woldeungjae"></script>
+  <script src="js/engine/wish_plaza.js?v=20261207_weather"></script>
+  <script src="js/app.js?v=20261207_weather"></script>
 
 </body>
 </html>

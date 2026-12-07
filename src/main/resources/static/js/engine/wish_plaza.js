@@ -90,9 +90,31 @@ class WishPlaza3DEngine {
     this.player.isGreeting = false;
     this.player.greetTimer = 0;
     this.player.greetTargetUser = null;
+    this.player.umbrellaGroup = null;
     this.fireworks = [];        // 소원 등불 폭죽 파티클
     this.launching = [];        // 하늘로 올라가는 소원 등불
     this.timeline = [];         // 지연 실행 이벤트
+
+    // 서울 실시간 날씨 & 사찰 환경 시스템 (맑음 / 흐림 / 비+우산 / 눈+적설)
+    this.weather = {
+      mode: "auto",             // "auto"(서울 실시간) | "clear" | "cloudy" | "rain" | "snow"
+      type: "clear",
+      liveType: "clear",
+      liveLabel: "서울 실시간 불러오는 중...",
+      tempC: null,
+      snowAccumulation: 0,      // 0.0 ~ 1.0 눈 쌓임 진행도
+      lastPlayerIndoor: false,
+      lastHudUpdate: 0,
+      fetchedOnce: false
+    };
+    this.rainLines = null;
+    this.rainVelocities = null;
+    this.rainRipples = [];
+    this.snowPoints = null;
+    this.snowSeeds = null;
+    this.snowCoverGroup = null;
+    this.snowCoverMeshes = [];
+    this.weatherHudEl = null;
     this.fxList = [];           // 동전/물결 등 일회성 효과
     this.sessionMyWishes = [];  // 이번 접속 중 내가 띄운 소원
     this.focusLaunch = null;
@@ -188,6 +210,7 @@ class WishPlaza3DEngine {
     this.buildPlayerCharacter();
     this.buildOtherUsers();
     this.initLanterns();
+    this.initWeatherSystem();
 
     // 5. Input Events
     this.bindEvents();
@@ -213,6 +236,10 @@ class WishPlaza3DEngine {
     this.updatePlayerNameTag();
 
     this.ensureOverlayUI();
+    this.ensureWeatherHUD();
+    if (!this.weather.fetchedOnce) {
+      this.fetchSeoulWeather();
+    }
     this.refreshMyWishBoard();
     this.refreshOtherWishBoard();
     this.startPlazaServerSync();
@@ -1689,6 +1716,12 @@ class WishPlaza3DEngine {
     const leftLegJoint = buildLeg(0.19);
     const rightLegJoint = buildLeg(-0.19);
 
+    // 4. 전통 지우산 (비 올 때 야외에서 자동 펼침, 대웅전 실내 진입 시 자동 사라짐)
+    const umbrellaGroup = this.createUmbrellaMesh(options.umbrellaColor || accentColor || 0x991b1b);
+    umbrellaGroup.position.set(0.42, 0.36, 0.16);
+    umbrellaGroup.visible = false;
+    upperBody.add(umbrellaGroup);
+
     return {
       root,
       upperBody,
@@ -1700,14 +1733,53 @@ class WishPlaza3DEngine {
       rightLeg: rightLegJoint.hip,
       rightKnee: rightLegJoint.knee,
       handLight,
-      handLanternGroup
+      handLanternGroup,
+      umbrellaGroup
     };
+  }
+
+  createUmbrellaMesh(canopyColor = 0x991b1b) {
+    const g = new THREE.Group();
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a2a14, roughness: 0.75 });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: canopyColor,
+      emissive: canopyColor,
+      emissiveIntensity: 0.12,
+      roughness: 0.55,
+      side: THREE.DoubleSide
+    });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 });
+
+    // 대나무 우산대
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 1.72, 8), woodMat);
+    shaft.position.set(0, 0.78, 0);
+    g.add(shaft);
+
+    // 전통 지우산 갓(우산살 포함)
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.36, 14, 1, true), canopyMat);
+    canopy.position.set(0, 1.56, 0);
+    canopy.castShadow = true;
+    g.add(canopy);
+
+    // 우산 테두리 금선
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.10, 0.022, 6, 20), rimMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0, 1.39, 0);
+    g.add(rim);
+
+    // 우산 꼭지
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), woodMat);
+    finial.position.set(0, 1.76, 0);
+    g.add(finial);
+
+    return g;
   }
 
   buildPlayerCharacter() {
     const avatar = this.createCharacterAvatar({
       robeColor: 0x1b2d4f,
       accentColor: 0x8c1d1d,
+      umbrellaColor: 0x991b1b,
       hasHat: true,
       hasLantern: true
     });
@@ -1724,6 +1796,7 @@ class WishPlaza3DEngine {
     this.player.rightKnee = avatar.rightKnee;
     this.player.handLight = avatar.handLight;
     this.player.handLanternGroup = avatar.handLanternGroup;
+    this.player.umbrellaGroup = avatar.umbrellaGroup;
 
     // 3D Name Tag Sprite
     this.player.nameTagSprite = this.createNameTagSprite(this.player.name);
@@ -2472,6 +2545,10 @@ class WishPlaza3DEngine {
 
   showBlessing(icon, title, message, ms) {
     this.ensureOverlayUI();
+    this.ensureWeatherHUD();
+    if (!this.weather.fetchedOnce) {
+      this.fetchSeoulWeather();
+    }
     const el = this.blessingEl;
     if (!el) return;
     el.textContent = "";
@@ -4810,6 +4887,7 @@ class WishPlaza3DEngine {
       u.bowCooldown = Math.max(0, (u.bowCooldown || 0) - dt);
 
       if (u.state === "greeting" || u.isGreeting) {
+        if (av.umbrellaGroup) av.umbrellaGroup.visible = false;
         u.greetTimer += dt;
         if (u.greetTimer < GREET_DUR) {
           const gp = u.greetTimer / GREET_DUR;
@@ -4843,6 +4921,7 @@ class WishPlaza3DEngine {
       }
 
       if (u.state === "bowing" || u.isBowing) {
+        if (av.umbrellaGroup) av.umbrellaGroup.visible = false;
         u.bowPhase += dt;
         const totalBowDur = BOW_SEC * (u.bowCount || 2);
         if (u.bowPhase < totalBowDur) {
@@ -4947,7 +5026,10 @@ class WishPlaza3DEngine {
           av.rightKnee.rotation.x = Math.max(0, swing) * 0.5;
         }
         if (av.leftArm && av.rightArm) {
-          av.leftArm.rotation.x = -swing * 0.34;
+          const npcHoldUmbrella =
+            this.weather.type === "rain" && !this.isPointIndoors(u.x, u.z);
+          if (av.umbrellaGroup) av.umbrellaGroup.visible = npcHoldUmbrella;
+          av.leftArm.rotation.x = npcHoldUmbrella ? -0.82 : -swing * 0.34;
           av.rightArm.rotation.x = swing * 0.34;
           av.leftArm.rotation.z = 0;
           av.rightArm.rotation.z = 0;
@@ -4967,7 +5049,10 @@ class WishPlaza3DEngine {
           av.rightKnee.rotation.x = 0;
         }
         if (av.leftArm && av.rightArm) {
-          av.leftArm.rotation.x = 0;
+          const npcHoldUmbrella =
+            this.weather.type === "rain" && !this.isPointIndoors(u.x, u.z);
+          if (av.umbrellaGroup) av.umbrellaGroup.visible = npcHoldUmbrella;
+          av.leftArm.rotation.x = npcHoldUmbrella ? -0.82 : 0;
           av.rightArm.rotation.x = 0;
           av.leftArm.rotation.z = 0;
           av.rightArm.rotation.z = 0;
@@ -4977,6 +5062,406 @@ class WishPlaza3DEngine {
         }
       }
     });
+  }
+
+  /* ==========================================================================
+     서울 실시간 날씨 연동 · 3D 비(우산 실내외 자동 전환) · 3D 눈(적설 애니메이션)
+     ========================================================================== */
+  isPointIndoors(px, pz) {
+    return pz <= -33.2 && pz >= -71.5 && Math.abs(px) <= 28.5;
+  }
+
+  initWeatherSystem() {
+    // 1. 3D 빗줄기 (LineSegments, 대웅전 실내에는 비가 내리지 않음)
+    const rainCount = 1300;
+    const rainPositions = new Float32Array(rainCount * 2 * 3);
+    this.rainVelocities = new Float32Array(rainCount);
+    for (let i = 0; i < rainCount; i++) {
+      let rx = (Math.random() - 0.5) * 100;
+      let rz = -32 + Math.random() * 78;
+      const ry = Math.random() * 34 + 1;
+      const idx = i * 6;
+      rainPositions[idx] = rx;
+      rainPositions[idx + 1] = ry;
+      rainPositions[idx + 2] = rz;
+      rainPositions[idx + 3] = rx - 0.12;
+      rainPositions[idx + 4] = ry - 1.05;
+      rainPositions[idx + 5] = rz + 0.08;
+      this.rainVelocities[i] = 24 + Math.random() * 10;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xa5d8ff,
+      transparent: true,
+      opacity: 0.58
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // 빗방울 지면 파문 링
+    this.rainRipples = [];
+    const rippleGeo = new THREE.RingGeometry(0.12, 0.22, 16);
+    for (let i = 0; i < 18; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xbbe1ff,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide
+      });
+      const ring = new THREE.Mesh(rippleGeo, mat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set((Math.random() - 0.5) * 32, 0.05, -18 + Math.random() * 40);
+      ring.visible = false;
+      this.scene.add(ring);
+      this.rainRipples.push({
+        mesh: ring,
+        age: Math.random(),
+        speed: 0.9 + Math.random() * 0.6
+      });
+    }
+
+    // 2. 3D 눈송이 (부드러운 원형 텍스처 + 바람 흔들림)
+    const snowTexCanvas = document.createElement("canvas");
+    snowTexCanvas.width = 64;
+    snowTexCanvas.height = 64;
+    const sctx = snowTexCanvas.getContext("2d");
+    const grad = sctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, "rgba(255,255,255,1.0)");
+    grad.addColorStop(0.55, "rgba(235,245,255,0.85)");
+    grad.addColorStop(1, "rgba(255,255,255,0.0)");
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, 64, 64);
+    const snowTex = new THREE.CanvasTexture(snowTexCanvas);
+
+    const snowCount = 1500;
+    const snowPos = new Float32Array(snowCount * 3);
+    this.snowSeeds = new Float32Array(snowCount * 2);
+    for (let i = 0; i < snowCount; i++) {
+      let sx = (Math.random() - 0.5) * 105;
+      let sz = -70 + Math.random() * 116;
+      if (this.isPointIndoors(sx, sz)) sz = -28 + Math.random() * 68;
+      snowPos[i * 3] = sx;
+      snowPos[i * 3 + 1] = Math.random() * 34 + 0.5;
+      snowPos[i * 3 + 2] = sz;
+      this.snowSeeds[i * 2] = Math.random() * Math.PI * 2;
+      this.snowSeeds[i * 2 + 1] = 2.0 + Math.random() * 2.2;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
+    const snowMat = new THREE.PointsMaterial({
+      map: snowTex,
+      size: 0.48,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false
+    });
+    this.snowPoints = new THREE.Points(snowGeo, snowMat);
+    this.snowPoints.visible = false;
+    this.scene.add(this.snowPoints);
+
+    // 3. 눈 쌓이는 3D 적설 레이어 (마당 · 계단 · 석탑 · 대웅전 처마 · 소나무)
+    this.buildSnowAccumulationLayers();
+    this.fetchSeoulWeather();
+  }
+
+  buildSnowAccumulationLayers() {
+    this.snowCoverGroup = new THREE.Group();
+    this.snowCoverMeshes = [];
+
+    const makeSnowMat = () => new THREE.MeshStandardMaterial({
+      color: 0xf0f7ff,
+      emissive: 0x3b4e6b,
+      emissiveIntensity: 0.28,
+      roughness: 0.85,
+      transparent: true,
+      opacity: 0.0
+    });
+
+    const addSnowMesh = (geo, x, y, z, rx = 0, ry = 0, rz = 0, maxOpacity = 0.88) => {
+      const mat = makeSnowMat();
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.scale.set(1, 0.05, 1);
+      m.receiveShadow = true;
+      this.snowCoverGroup.add(m);
+      this.snowCoverMeshes.push({ mesh: m, mat, baseY: y, maxOpacity });
+      return m;
+    };
+
+    // (1) 사찰 야외 마당 적설 (연화지 z>22 및 실내 z<-33 제외)
+    addSnowMesh(new THREE.BoxGeometry(84, 0.16, 43), 0, 0.02, 0.2, 0, 0, 0, 0.82);
+
+    // (2) 대석계단 11단 위 얇은 눈
+    for (let i = 0; i < 11; i++) {
+      const sy = 0.38 + 0.347 * i + 0.03;
+      const sz = -22.4 - 0.84 * i;
+      addSnowMesh(new THREE.BoxGeometry(18.6, 0.09, 0.82), 0, sy, sz, 0, 0, 0, 0.86);
+    }
+
+    // (3) 중앙 삼층석탑 각 층 지붕 적설 (x=0, z=-10)
+    addSnowMesh(new THREE.BoxGeometry(7.2, 0.22, 7.2), 0, 4.9, -10, 0, 0, 0, 0.92);
+    addSnowMesh(new THREE.BoxGeometry(5.6, 0.20, 5.6), 0, 8.0, -10, 0, 0, 0, 0.92);
+    addSnowMesh(new THREE.BoxGeometry(4.1, 0.18, 4.1), 0, 10.6, -10, 0, 0, 0, 0.92);
+
+    // (4) 대웅보전 앞 월대 양측 야외 바닥 & 처마 지붕 위 적설
+    addSnowMesh(new THREE.BoxGeometry(64, 0.36, 12), 0, 16.5, -35.5, 0.18, 0, 0, 0.90);
+    addSnowMesh(new THREE.BoxGeometry(56, 0.40, 16), 0, 24.4, -46.0, 0.16, 0, 0, 0.90);
+
+    // (5) 소나무 숲 잎사귀 위 하얀 눈모자 적설
+    if (Array.isArray(this.treeCoords)) {
+      this.treeCoords.forEach((tc) => {
+        addSnowMesh(new THREE.ConeGeometry(2.6, 0.85, 8), tc.x, 7.4, tc.z, 0, 0, 0, 0.90);
+        addSnowMesh(new THREE.ConeGeometry(1.9, 0.72, 8), tc.x, 9.6, tc.z, 0, 0, 0, 0.92);
+      });
+    }
+
+    this.snowCoverGroup.visible = false;
+    this.scene.add(this.snowCoverGroup);
+  }
+
+  async fetchSeoulWeather() {
+    this.weather.fetchedOnce = true;
+    try {
+      const url = "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=weather_code,temperature_2m,precipitation,rain,snowfall&timezone=Asia/Seoul";
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("weather fetch failed");
+      const data = await res.json();
+      const cur = data && data.current ? data.current : {};
+      const code = Number(cur.weather_code || 0);
+      const temp = typeof cur.temperature_2m === "number" ? Math.round(cur.temperature_2m) : null;
+      const snowfall = Number(cur.snowfall || 0);
+      const rain = Number(cur.rain || 0);
+      const precip = Number(cur.precipitation || 0);
+
+      let type = "clear";
+      if (snowfall > 0 || [71, 73, 75, 77, 85, 86].includes(code)) {
+        type = "snow";
+      } else if (rain > 0 || precip > 0 || [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(code)) {
+        type = "rain";
+      } else if ([2, 3, 45, 48].includes(code)) {
+        type = "cloudy";
+      }
+
+      this.weather.liveType = type;
+      this.weather.tempC = temp;
+      const labelMap = { clear: "맑음", cloudy: "흐림", rain: "비", snow: "눈" };
+      this.weather.liveLabel = `서울 ${labelMap[type]}${temp !== null ? " " + temp + "°C" : ""}`;
+
+      if (this.weather.mode === "auto") {
+        this.applyWeatherType(type, false);
+      } else {
+        this.updateWeatherHUD();
+      }
+    } catch (e) {
+      this.weather.liveType = "clear";
+      this.weather.liveLabel = "서울 맑음";
+      if (this.weather.mode === "auto") {
+        this.applyWeatherType("clear", false);
+      } else {
+        this.updateWeatherHUD();
+      }
+    }
+  }
+
+  setWeatherMode(mode) {
+    this.weather.mode = mode;
+    const nextType = mode === "auto" ? this.weather.liveType : mode;
+    this.applyWeatherType(nextType, true);
+  }
+
+  applyWeatherType(type, announce = false) {
+    this.weather.type = type;
+
+    if (this.rainLines) this.rainLines.visible = (type === "rain");
+    this.rainRipples.forEach((r) => {
+      r.mesh.visible = (type === "rain");
+    });
+    if (this.snowPoints) this.snowPoints.visible = (type === "snow");
+
+    if (this.scene && this.scene.fog) {
+      if (type === "rain") {
+        this.scene.background.setHex(0x09111f);
+        this.scene.fog.color.setHex(0x0c1626);
+        this.scene.fog.density = 0.0088;
+      } else if (type === "snow") {
+        this.scene.background.setHex(0x0d1629);
+        this.scene.fog.color.setHex(0x162238);
+        this.scene.fog.density = 0.0078;
+      } else if (type === "cloudy") {
+        this.scene.background.setHex(0x070b17);
+        this.scene.fog.color.setHex(0x0d1324);
+        this.scene.fog.density = 0.0072;
+      } else {
+        this.scene.background.setHex(0x040612);
+        this.scene.fog.color.setHex(0x060918);
+        this.scene.fog.density = 0.0055;
+      }
+    }
+
+    this.updateWeatherHUD();
+
+    if (announce) {
+      const msgMap = {
+        clear: "🌙 맑은 밤하늘 날씨가 적용되었습니다.",
+        cloudy: "☁️ 고즈넉한 흐린 산사 날씨가 적용되었습니다.",
+        rain: "☔ 비가 내립니다! 야외에서는 자동으로 우산을 쓰고, 대웅전 실내에 들어가면 우산이 접힙니다.",
+        snow: "❄️ 눈이 내리며 사찰 마당과 지붕·소나무에 눈이 서서히 쌓이기 시작합니다!"
+      };
+      this.showToast(msgMap[type] || "날씨가 변경되었습니다.");
+    }
+  }
+
+  ensureWeatherHUD() {
+    if (this.weatherHudEl || !this.container) return;
+    const el = document.createElement("div");
+    el.id = "wishPlazaWeatherHud";
+    el.style.cssText =
+      "position:absolute;top:56px;right:12px;z-index:25;display:flex;align-items:center;gap:4px;" +
+      "background:rgba(18,12,8,0.86);border:1px solid rgba(212,163,89,0.55);border-radius:999px;" +
+      "padding:4px 8px;font-family:'Noto Serif KR',sans-serif;font-size:11px;color:#fef3c7;" +
+      "backdrop-filter:blur(4px);box-shadow:0 4px 16px rgba(0,0,0,0.45);flex-wrap:wrap;max-width:calc(100% - 24px);";
+    this.container.appendChild(el);
+    this.weatherHudEl = el;
+    this.updateWeatherHUD();
+  }
+
+  updateWeatherHUD() {
+    if (!this.weatherHudEl) return;
+    const iconMap = { clear: "🌙", cloudy: "☁️", rain: "🌧️", snow: "❄️" };
+    const nameMap = { clear: "맑음", cloudy: "흐림", rain: "비", snow: "눈" };
+    const curIcon = iconMap[this.weather.type] || "🌙";
+    const snowPct = Math.round((this.weather.snowAccumulation || 0) * 100);
+    const statusText =
+      this.weather.mode === "auto"
+        ? `${curIcon} ${this.weather.liveLabel}`
+        : `${curIcon} ${nameMap[this.weather.type]} 체험`;
+    const extraBadge =
+      this.weather.type === "snow" && snowPct > 0
+        ? `<span style="color:#bae6fd;font-size:10px;margin-left:2px;">(적설 ${snowPct}%)</span>`
+        : this.weather.type === "rain"
+        ? `<span style="color:#93c5fd;font-size:10px;margin-left:2px;">(${this.isPointIndoors(this.player.x, this.player.z) ? "실내·우산접음" : "야외·우산씀"})</span>`
+        : "";
+
+    const btnStyle = (active) =>
+      `padding:2px 6px;border-radius:999px;border:1px solid ${active ? "#fbbf24" : "rgba(212,163,89,0.35)"};` +
+      `background:${active ? "#92400e" : "rgba(38,24,15,0.85)"};color:${active ? "#fef08a" : "#e7d5b8"};` +
+      `font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;`;
+
+    this.weatherHudEl.innerHTML = `
+      <span style="font-weight:800;white-space:nowrap;padding:0 4px;">${statusText}${extraBadge}</span>
+      <button type="button" onclick="WishPlaza.setWeatherMode('auto')" style="${btnStyle(this.weather.mode === "auto")}">서울실시간</button>
+      <button type="button" onclick="WishPlaza.setWeatherMode('clear')" style="${btnStyle(this.weather.mode === "clear")}">맑음</button>
+      <button type="button" onclick="WishPlaza.setWeatherMode('rain')" style="${btnStyle(this.weather.mode === "rain")}">🌧️비</button>
+      <button type="button" onclick="WishPlaza.setWeatherMode('snow')" style="${btnStyle(this.weather.mode === "snow")}">❄️눈</button>
+    `;
+  }
+
+  updateWeather(dt, elapsedTime) {
+    const type = this.weather.type;
+
+    // 1. 비 애니메이션 (빗줄기 낙하 + 지면 물방울 파문)
+    if (type === "rain" && this.rainLines) {
+      const posAttr = this.rainLines.geometry.attributes.position;
+      const arr = posAttr.array;
+      const count = this.rainVelocities.length;
+      for (let i = 0; i < count; i++) {
+        const idx = i * 6;
+        const dy = this.rainVelocities[i] * dt;
+        arr[idx + 1] -= dy;
+        arr[idx + 4] -= dy;
+        if (arr[idx + 4] < 0) {
+          let rx = (Math.random() - 0.5) * 100;
+          let rz = -32 + Math.random() * 78;
+          if (this.isPointIndoors(rx, rz)) rz = -28 + Math.random() * 70;
+          const ry = 28 + Math.random() * 10;
+          arr[idx] = rx;
+          arr[idx + 1] = ry;
+          arr[idx + 2] = rz;
+          arr[idx + 3] = rx - 0.12;
+          arr[idx + 4] = ry - 1.05;
+          arr[idx + 5] = rz + 0.08;
+        }
+      }
+      posAttr.needsUpdate = true;
+
+      this.rainRipples.forEach((r) => {
+        r.age += dt * r.speed;
+        if (r.age >= 1.0) {
+          r.age = 0;
+          r.mesh.position.set(
+            this.player.x + (Math.random() - 0.5) * 28,
+            0.05,
+            Math.max(-28, this.player.z + (Math.random() - 0.5) * 28)
+          );
+        }
+        const s = 0.4 + r.age * 2.6;
+        r.mesh.scale.set(s, s, 1);
+        r.mesh.material.opacity = (1 - r.age) * 0.45;
+      });
+    }
+
+    // 2. 눈 내림 애니메이션
+    if (type === "snow" && this.snowPoints) {
+      const posAttr = this.snowPoints.geometry.attributes.position;
+      const arr = posAttr.array;
+      const count = this.snowSeeds.length / 2;
+      for (let i = 0; i < count; i++) {
+        const seed = this.snowSeeds[i * 2];
+        const fallSpeed = this.snowSeeds[i * 2 + 1];
+        arr[i * 3] += Math.sin(elapsedTime * 0.9 + seed) * dt * 0.85;
+        arr[i * 3 + 1] -= fallSpeed * dt;
+        arr[i * 3 + 2] += Math.cos(elapsedTime * 0.7 + seed) * dt * 0.55;
+        if (arr[i * 3 + 1] < 0.05) {
+          let sx = (Math.random() - 0.5) * 105;
+          let sz = -70 + Math.random() * 116;
+          if (this.isPointIndoors(sx, sz)) sz = -28 + Math.random() * 70;
+          arr[i * 3] = sx;
+          arr[i * 3 + 1] = 28 + Math.random() * 8;
+          arr[i * 3 + 2] = sz;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    // 3. 눈 쌓임(적설) 진행 & 녹음 애니메이션 (0.0 -> 1.0)
+    const prevAccum = this.weather.snowAccumulation;
+    if (type === "snow") {
+      this.weather.snowAccumulation = Math.min(1.0, this.weather.snowAccumulation + dt * 0.08);
+    } else if (this.weather.snowAccumulation > 0) {
+      this.weather.snowAccumulation = Math.max(0.0, this.weather.snowAccumulation - dt * 0.25);
+    }
+
+    if (this.snowCoverGroup) {
+      const acc = this.weather.snowAccumulation;
+      this.snowCoverGroup.visible = acc > 0.005;
+      if (this.snowCoverGroup.visible && Math.abs(acc - prevAccum) > 0.0001) {
+        const eased = acc * acc * (3 - 2 * acc);
+        this.snowCoverMeshes.forEach((item) => {
+          item.mat.opacity = eased * item.maxOpacity;
+          item.mesh.scale.y = 0.08 + eased * 0.92;
+        });
+      }
+    }
+
+    // 4. 실내/실외 우산 상태 전환 감지 + HUD 주기 갱신
+    const playerIndoor = this.isPointIndoors(this.player.x, this.player.z);
+    if (playerIndoor !== this.weather.lastPlayerIndoor) {
+      this.weather.lastPlayerIndoor = playerIndoor;
+      if (type === "rain") {
+        this.showToast(
+          playerIndoor
+            ? "🏯 법당 실내에 들어가 우산을 접었습니다."
+            : "☔ 비가 내려 우산을 펼쳤습니다."
+        );
+      }
+      this.updateWeatherHUD();
+    } else if (type === "snow" && elapsedTime - this.weather.lastHudUpdate > 0.7) {
+      this.weather.lastHudUpdate = elapsedTime;
+      this.updateWeatherHUD();
+    }
   }
 
   resetAvatarPose(av) {
@@ -5206,21 +5691,34 @@ class WishPlaza3DEngine {
         }
       }
       if (this.player.leftArm && this.player.rightArm) {
+        const playerHoldUmbrella =
+          this.weather.type === "rain" && !this.isPointIndoors(this.player.x, this.player.z);
+        if (this.player.umbrellaGroup) {
+          this.player.umbrellaGroup.visible = playerHoldUmbrella;
+        }
         this.player.leftArm.rotation.z = 0;
         this.player.rightArm.rotation.z = 0;
         if (this.player.isMoving) {
           const swing = Math.sin(this.player.walkPhase);
-          this.player.leftArm.rotation.x = -swing * 0.38;
+          this.player.leftArm.rotation.x = playerHoldUmbrella ? -0.82 : -swing * 0.38;
           this.player.rightArm.rotation.x = swing * 0.22 - 0.18; // 오른손 연등 자연스럽게 들기
         } else {
-          this.player.leftArm.rotation.x = 0;
+          this.player.leftArm.rotation.x = playerHoldUmbrella ? -0.82 : 0;
           this.player.rightArm.rotation.x = -0.18;
         }
       }
     }
 
+    // 절하기/90도 인사 중에는 우산 잠시 접기
+    if ((this.player.isPraying || this.player.isGreeting) && this.player.umbrellaGroup) {
+      this.player.umbrellaGroup.visible = false;
+    }
+
     // D. 다른 도반 유저들(최대 5명 NPC) 무작위 이동 · NPC끼리 90도 인사 · 절하기 업데이트
     this.updateOtherUsers(dt, elapsedTime, smoothstep);
+
+    // E. 서울 실시간 날씨 · 빗줄기 · 눈송이 · 적설 애니메이션 업데이트
+    this.updateWeather(dt, elapsedTime);
 
     // Apply player position & rotation
     if (this.playerGroup) {
